@@ -6,6 +6,8 @@
 - گرداننده «پخش نقش‌ها» را می‌زند؛ نقش هر نفر در پیوی خودش ارسال می‌شود.
 - بعد از پخش، گرداننده با دکمه «کارت حرکت آخر» یک کارت تصادفی می‌کشد.
 """
+from __future__ import annotations
+
 import html
 import logging
 import os
@@ -328,8 +330,19 @@ async def draw_card(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
                                    parse_mode=HTML)
 
 
+def load_env_token() -> str | None:
+    """توکن را از فایل .env کنار همین فایل می‌خواند (خط BOT_TOKEN=...)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            key, _, value = line.strip().partition("=")
+            if key == "BOT_TOKEN" and value:
+                return value.strip().strip('"').strip("'")
+    return None
+
+
 def main() -> None:
-    token = os.environ.get("BOT_TOKEN")
+    token = os.environ.get("BOT_TOKEN") or load_env_token()
     if not token:
         raise SystemExit("BOT_TOKEN را تنظیم کنید (توکن از @BotFather).")
     app = Application.builder().token(token).build()

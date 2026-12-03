@@ -2,6 +2,8 @@
 
 توضیح نقش‌ها را می‌توانید مستقیم در دیکشنری ROLES ویرایش کنید تا با قوانین گروه شما یکی باشد.
 """
+from __future__ import annotations
+
 import random
 
 MAFIA = "مافیا"

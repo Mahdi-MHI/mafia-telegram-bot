@@ -36,7 +36,11 @@ def lobby_text(g: dict) -> str:
         lines.append("\n<b>نقش‌های تنظیم‌شده:</b> " + "، ".join(f"{esc(r)}×{c}" for r, c in g["custom"].items()))
         lines.append("(بقیه: شهروند ساده)")
     else:
-        lines.append("\nنقش‌ها: چیدمان پیش‌فرض (با /setroles قابل تغییر)")
+        n = len(g["players"])
+        lines.append("\n<b>سناریو:</b> پدرخوانده (با نوستراداموس)")
+        if n >= R.MIN_PLAYERS:
+            lines.append("نقش‌ها: " + "، ".join(esc(r) for r in R.default_roles(n)))
+        lines.append("(با /setroles قابل تغییر)")
     lines.append("\n⚠️ هر بازیکن باید یک‌بار ربات را در پیوی استارت کرده باشد.")
     return "\n".join(lines)
 
@@ -72,10 +76,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def roles_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    lines = ["<b>نقش‌های شناخته‌شده:</b>\n"]
-    for name, (team, desc) in R.ROLES.items():
-        lines.append(f"• <b>{esc(name)}</b> ({team}): {esc(desc)}")
-    lines.append("\nنقش با نام دلخواه هم می‌توانید در /setroles بنویسید.")
+    lines = ["🎬 <b>سناریوی پدرخوانده (با نوستراداموس)</b>",
+             "چیدمان استاندارد ۱۰ نفره: " + "، ".join(esc(r) for r in R.default_roles(10))]
+    for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
+        lines.append(f"\n<b>— تیم {team} —</b>")
+        for name, (t, desc) in R.ROLES.items():
+            if t == team:
+                lines.append(f"• <b>{esc(name)}</b>: {esc(desc)}")
+    lines.append("\nبا تعداد دیگر، نقش‌ها خودکار کم و زیاد می‌شوند. "
+                 "نقش با نام دلخواه هم می‌توانید در /setroles بنویسید.")
     await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
@@ -106,7 +115,8 @@ async def setroles(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = update.message.text.partition(" ")[2].strip()
     if not text:
         await update.message.reply_text(
-            "نمونه:\n/setroles پدرخوانده, مافیای ساده:2, دکتر, کارآگاه\n"
+            "نمونه:\n/setroles پدرخوانده, ماتادور, ساول, نوستراداموس, واتسون, لئون, کین, کنستانتین\n"
+            "برای تعداد بیشتر از یک نقش: مافیا:2\n"
             "بقیه بازیکنان شهروند ساده می‌شوند.\n"
             "برای برگشت به چیدمان پیش‌فرض: /setroles پیش‌فرض")
         return
@@ -203,11 +213,20 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, chat_id: int, g: dict) -> 
         if team == R.MAFIA and len(mafia) > 1:
             mates = [f"• {mention(u, n)} — {esc(r)}" for u, n, r in mafia if u != uid]
             text += "\n\n🤝 هم‌تیمی‌های شما:\n" + "\n".join(mates)
+        if role == "نوستراداموس":
+            text += "\n\n🔮 تیم خود را بعد از پیشگویی شب اول به گرداننده اعلام کنید."
         await context.bot.send_message(uid, text, parse_mode=ParseMode.HTML)
 
-    summary = "\n".join(f"{i}. {mention(u, players[u])} — <b>{esc(r)}</b>"
-                        for i, (u, r) in enumerate(assignment.items(), 1))
-    await context.bot.send_message(g["mod"], "📋 <b>لیست نقش‌ها (فقط برای گرداننده):</b>\n\n" + summary,
+    order = {r: i for i, r in enumerate(R.ROLES)}
+    summary_lines = []
+    for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
+        rows = sorted(((u, r) for u, r in assignment.items() if R.team_of(r) == team),
+                      key=lambda x: order.get(x[1], len(order)))
+        if rows:
+            summary_lines.append(f"\n<b>تیم {team}:</b>")
+            summary_lines += [f"• {mention(u, players[u])} — <b>{esc(r)}</b>" for u, r in rows]
+    summary = "\n".join(summary_lines)
+    await context.bot.send_message(g["mod"], "📋 <b>لیست نقش‌ها (فقط برای گرداننده):</b>\n" + summary,
                                    parse_mode=ParseMode.HTML)
 
     del GAMES[chat_id]

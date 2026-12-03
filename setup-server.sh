@@ -1,0 +1,55 @@
+#!/bin/bash
+# نصب ربات روی سرور لینوکس (Ubuntu/Debian) به‌صورت سرویس دائمی.
+# اجرا با root:  bash setup-server.sh
+# برای به‌روزرسانی هم بعد از عوض کردن فایل‌ها همین را دوباره اجرا کنید.
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SERVICE=mafia-bot
+BOT_USER=mafiabot
+
+if [ "$(id -u)" -ne 0 ]; then echo "با root اجرا کنید: sudo bash setup-server.sh"; exit 1; fi
+
+echo "== نصب پایتون =="
+apt-get update -y -qq
+apt-get install -y -qq python3 python3-venv
+
+echo "== نصب کتابخانه‌ها =="
+python3 -m venv "$DIR/.venv"
+"$DIR/.venv/bin/pip" install -q --disable-pip-version-check -r "$DIR/requirements.txt"
+
+if [ ! -f "$DIR/.env" ]; then
+  read -r -p "توکن ربات (از BotFather) را وارد کنید: " token
+  echo "BOT_TOKEN=$token" > "$DIR/.env"
+fi
+
+id "$BOT_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$BOT_USER"
+chown -R "$BOT_USER" "$DIR"
+chmod 600 "$DIR/.env"
+
+echo "== ساخت سرویس دائمی =="
+cat > /etc/systemd/system/$SERVICE.service <<UNIT
+[Unit]
+Description=Mafia Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$BOT_USER
+WorkingDirectory=$DIR
+ExecStart=$DIR/.venv/bin/python $DIR/bot.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable $SERVICE >/dev/null
+systemctl restart $SERVICE
+sleep 3
+systemctl --no-pager --lines=5 status $SERVICE || true
+echo
+echo "✅ ربات به‌صورت دائمی روشن شد (با ری‌استارت سرور هم خودش بالا می‌آید)."
+echo "دیدن لاگ:   journalctl -u $SERVICE -f"
+echo "ری‌استارت:  systemctl restart $SERVICE"

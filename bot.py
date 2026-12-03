@@ -70,7 +70,7 @@ def lobby_text(g: dict, bot_username: str) -> str:
              "🔗 این لینک را در گروه بفرستید تا بازیکنان وارد شوند:",
              f"<code>{link}</code>\n",
              f"<b>بازیکنان ({n}):</b>"]
-    lines += [f"{i}. {mention(u, name)}" for i, (u, name) in enumerate(g["players"].items(), 1)] or ["هنوز کسی وارد نشده."]
+    lines += [f"{i}. {mention(u, name) if u > 0 else esc(name)}" for i, (u, name) in enumerate(g["players"].items(), 1)] or ["هنوز کسی وارد نشده."]
     if g["custom"]:
         lines.append("\n<b>نقش‌های تنظیم‌شده:</b> " + "، ".join(f"{esc(r)}×{c}" for r, c in g["custom"].items())
                      + " (بقیه شهروند ساده)")
@@ -152,6 +152,21 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
+    await show_lobby(context, g, fresh=True)
+
+
+async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """بازی آزمایشی برای تست تنهایی: خود گرداننده + ۹ بازیکن ساختگی."""
+    user = update.effective_user
+    old = mod_game(user.id)
+    if old:
+        end_game(old)
+    fakes = {-i: f"بازیکن آزمایشی {i}" for i in range(1, 10)}
+    g = new_game(user.id, user.full_name, {user.id: user.full_name, **fakes})
+    PLAYER_GAME.pop(user.id, None)
+    await update.message.reply_text(
+        "🧪 بازی آزمایشی ساخته شد: شما + ۹ بازیکن ساختگی.\n"
+        "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.")
     await show_lobby(context, g, fresh=True)
 
 
@@ -269,6 +284,8 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     role_list = list(assignment.values())
     failed = []
     for uid, role in assignment.items():
+        if uid < 0:  # بازیکن ساختگی بازی آزمایشی
+            continue
         desc = R.nostradamus_rule(role_list) if role == "نوستراداموس" else R.describe(role)
         text = f"🎭 نقش شما: <b>{esc(role)}</b>\nتیم: {R.team_of(role)}\n\n{esc(desc)}"
         try:
@@ -288,7 +305,7 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
                       key=lambda x: order.get(x[1], len(order)))
         if rows:
             lines.append(f"\n<b>تیم {team}:</b>")
-            lines += [f"• {mention(u, players[u])} — <b>{esc(r)}</b>" for u, r in rows]
+            lines += [f"• {mention(u, players[u]) if u > 0 else esc(players[u])} — <b>{esc(r)}</b>" for u, r in rows]
     if failed:
         lines.append("\n⚠️ ارسال نقش به این افراد ناموفق بود (ربات را بلاک کرده‌اند):\n"
                      + "\n".join(f"• {esc(n)}" for n in failed))
@@ -321,6 +338,7 @@ def main() -> None:
     app.add_handler(CommandHandler("newgame", newgame, filters=private))
     app.add_handler(CommandHandler("setroles", setroles, filters=private))
     app.add_handler(CommandHandler("roles", roles_cmd, filters=private))
+    app.add_handler(CommandHandler("testgame", testgame, filters=private))
     app.add_handler(CallbackQueryHandler(on_button))
     log.info("ربات اجرا شد.")
     app.run_polling()

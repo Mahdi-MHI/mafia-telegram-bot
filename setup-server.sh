@@ -1,7 +1,7 @@
 #!/bin/bash
 # نصب ربات روی سرور لینوکس (Ubuntu/Debian) به‌صورت سرویس دائمی.
 # اجرا با root:  bash setup-server.sh
-# برای به‌روزرسانی هم بعد از عوض کردن فایل‌ها همین را دوباره اجرا کنید.
+# برای به‌روزرسانی هم همین را دوباره اجرا کنید (آخرین نسخه را از گیت‌هاب می‌گیرد).
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 SERVICE=mafia-bot
@@ -11,7 +11,12 @@ if [ "$(id -u)" -ne 0 ]; then echo "با root اجرا کنید: sudo bash setup
 
 echo "== نصب پایتون =="
 apt-get update -y -qq
-apt-get install -y -qq python3 python3-venv
+apt-get install -y -qq python3 python3-venv git
+
+if [ -d "$DIR/.git" ]; then
+  echo "== گرفتن آخرین نسخه از گیت‌هاب =="
+  git -c safe.directory="$DIR" -C "$DIR" pull --ff-only
+fi
 
 echo "== نصب کتابخانه‌ها =="
 python3 -m venv "$DIR/.venv"

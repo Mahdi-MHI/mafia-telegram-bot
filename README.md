@@ -51,9 +51,12 @@ bash start.command
 عوض کردن توکن: فایل `.env` را پاک کنید و دوباره اجرا کنید.
 
 ## نصب روی سرور لینوکس (VPS)
-فایل‌ها را روی سرور بگذارید و با root اجرا کنید (توکن را یک‌بار می‌پرسد):
+روی سرور با root (توکن را یک‌بار می‌پرسد):
 ```bash
-bash setup-server.sh
+apt-get update && apt-get install -y git
+git clone https://github.com/Mahdi-MHI/mafia-telegram-bot /opt/mafia-bot
+bash /opt/mafia-bot/setup-server.sh
 ```
+به‌روزرسانی بعدی: فقط `bash /opt/mafia-bot/setup-server.sh`
 ربات به‌صورت سرویس `mafia-bot` دائمی اجرا می‌شود و با ری‌استارت سرور هم خودش بالا می‌آید.
 لاگ: `journalctl -u mafia-bot -f`

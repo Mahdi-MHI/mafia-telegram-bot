@@ -313,7 +313,10 @@ def scenario_info(key: str) -> str:
     else:
         lines.append("\n🃏 این سناریو کارت حرکت آخر ندارد.")
     extras = [r for r in R.full_bank(key) if r not in std]
-    if extras:
+    if not sc.get("extras"):
+        lines.append("\n➕ این سناریو بانک نقش اضافه ندارد؛ برای بازی با تعداد بیشتر فقط شهروند ساده یا مافیای ساده "
+                     "اضافه می‌شود.")
+    elif extras:
         lines.append("\n<b>➕ بانک نقش اضافه</b>\nبرای بازی با تعداد بیشتر، با نظر جمع از این نقش‌ها اضافه کنید. "
                      f"با اضافه کردن نقش، بازی دیگر {esc(sc['name'])} استاندارد نیست و «بر پایه‌ی» آن است.")
         lines += [f"• {TEAM_ICON[R.team_of(r)]} <b>{esc(r)}</b>: {esc(R.describe(r, key))}" for r in extras]

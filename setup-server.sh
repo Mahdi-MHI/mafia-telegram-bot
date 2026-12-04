@@ -49,8 +49,32 @@ RestartSec=5
 WantedBy=multi-user.target
 UNIT
 
+echo "== به‌روزرسانی خودکار (هر ۵ دقیقه از گیت‌هاب) =="
+cat > /etc/systemd/system/$SERVICE-update.service <<UNIT
+[Unit]
+Description=Update Mafia Telegram bot from GitHub
+
+[Service]
+Type=oneshot
+Environment=BOT_USER=$BOT_USER
+ExecStart=/bin/bash $DIR/update.sh
+UNIT
+
+cat > /etc/systemd/system/$SERVICE-update.timer <<UNIT
+[Unit]
+Description=Check GitHub for bot updates every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 systemctl daemon-reload
 systemctl enable $SERVICE >/dev/null
+if [ -d "$DIR/.git" ]; then systemctl enable --now $SERVICE-update.timer >/dev/null; fi
 systemctl restart $SERVICE
 sleep 3
 systemctl --no-pager --lines=5 status $SERVICE || true
@@ -58,3 +82,4 @@ echo
 echo "✅ ربات به‌صورت دائمی روشن شد (با ری‌استارت سرور هم خودش بالا می‌آید)."
 echo "دیدن لاگ:   journalctl -u $SERVICE -f"
 echo "ری‌استارت:  systemctl restart $SERVICE"
+echo "لاگ آپدیت:  journalctl -u $SERVICE-update"

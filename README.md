@@ -60,3 +60,7 @@ bash /opt/mafia-bot/setup-server.sh
 به‌روزرسانی بعدی: فقط `bash /opt/mafia-bot/setup-server.sh`
 ربات به‌صورت سرویس `mafia-bot` دائمی اجرا می‌شود و با ری‌استارت سرور هم خودش بالا می‌آید.
 لاگ: `journalctl -u mafia-bot -f`
+
+## به‌روزرسانی خودکار روی سرور
+`setup-server.sh` یک تایمر نصب می‌کند که هر ۵ دقیقه گیت‌هاب را چک می‌کند و اگر کد تغییر کرده باشد،
+آن را می‌گیرد و ربات را ری‌استارت می‌کند (`update.sh`). لاگ: `journalctl -u mafia-bot-update`

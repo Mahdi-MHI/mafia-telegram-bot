@@ -162,9 +162,11 @@ def describe(role: str, scenario: str | None = None) -> str:
 def godfather_default(n: int) -> list[str]:
     """چیدمان پیش‌فرض سناریوی پدرخوانده. با ۱۱ نفر دقیقاً چیدمان استاندارد:
     پدرخوانده، ماتادور، ساول گودمن، نوستراداموس، واتسون، لئون، کین، کنستانتین + ۳ شهروند ساده."""
-    mafia_count = max(1, n // 3)
+    # نسبت مافیا ۱ به ۳ است، ولی نوستراداموس (مستقل) در این حساب شمرده نمی‌شود
+    has_nostradamus = n >= NOSTRADAMUS_MIN_PLAYERS
+    mafia_count = max(1, (n - has_nostradamus) // 3)
     roles = [MAFIA_ORDER[i] if i < len(MAFIA_ORDER) else "مافیای ساده" for i in range(mafia_count)]
-    if n >= NOSTRADAMUS_MIN_PLAYERS:
+    if has_nostradamus:
         roles.append("نوستراداموس")
     specials = min(len(CITIZEN_ORDER), max(1, n - len(roles) - 2))
     roles += CITIZEN_ORDER[:specials]

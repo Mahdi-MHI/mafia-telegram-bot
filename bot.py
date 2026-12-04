@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import html
+from urllib.parse import quote, urlencode
 import logging
 import os
 import random
@@ -160,15 +161,22 @@ def render(g: dict, bot_username: str) -> tuple[str, Kb]:
         link = f"https://t.me/{bot_username}?start=j_{g['code']}"
         n, size = len(g["players"]), g["size"]
         lines = [f"🎭 <b>{esc(sc_name)}</b> — {fa(size)} نفر\n",
-                 "🔗 این لینک را در گروه بفرستید:",
+                 "🔗 <b>لینک ورود بازیکنان</b>",
+                 "👇 دکمه‌ی <b>«📤 فرستادن لینک به گروه»</b> را بزنید و گروه را انتخاب کنید.",
+                 "(یا روی لینک زیر بزنید تا کپی شود)",
                  f"<code>{link}</code>\n",
                  f"<b>بازیکنان ({fa(n)} از {fa(size)}):</b>"]
         lines += [f"{i}. {mention(u, name)}" for i, (u, name) in enumerate(g["players"].items(), 1)] \
             or ["هنوز کسی وارد نشده."]
-        if n >= size:
+        if g["test"]:
+            lines.append("🧪 بازی آزمایشی: هر دوستی که با لینک وارد شود، جای یک بازیکن ساختگی را می‌گیرد.")
+        elif n >= size:
             lines.append("✅ ظرفیت پر شد. کس دیگری نمی‌تواند وارد شود.")
         lines.append(f"\n<b>نقش‌ها:</b> {lineup_text(g['lineup'])}\n{teams_text(g['lineup'])}")
-        rows = [[Btn("🎲 پخش نقش‌ها", callback_data="deal")],
+        share = "https://t.me/share/url?" + urlencode(
+            {"url": link, "text": f"🎭 بازی مافیا ({sc_name}) — برای ورود روی لینک بزنید"}, quote_via=quote)
+        rows = [[Btn("📤 فرستادن لینک به گروه", url=share)],
+                [Btn("🎲 پخش نقش‌ها", callback_data="deal")],
                 [Btn("✏️ نقش‌ها و تعداد", callback_data="edit")]]
         if g["players"]:
             rows.append([Btn("👤 حذف بازیکن", callback_data="kickmenu")])
@@ -231,7 +239,8 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str) ->
     if user.id in g["players"]:
         await reply("شما قبلاً وارد این بازی شده‌اید. منتظر پخش نقش‌ها بمانید.")
         return
-    if len(g["players"]) >= g["size"]:
+    taken = sum(1 for u in g["players"] if u > 0 or not g["test"])  # در بازی آزمایشی، ساختگی‌ها جا را نمی‌گیرند
+    if taken >= g["size"]:
         await reply(f"⛔ ظرفیت این بازی ({fa(g['size'])} نفر) پر شده است.")
         return
     old = GAMES.get(PLAYER_GAME.get(user.id, ""))
@@ -240,6 +249,7 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str) ->
         await show(context, old)
     g["players"][user.id] = user.full_name
     PLAYER_GAME[user.id] = code
+    sync_fake_players(g)  # بازی آزمایشی: یک بازیکن ساختگی کم می‌شود
     await update.message.reply_text(
         f"✅ وارد بازی شدید (گرداننده: {esc(g['mod_name'])}).\nنقش شما بعد از پخش، همین‌جا ارسال می‌شود.",
         parse_mode=HTML, reply_markup=Kb([[Btn("🚪 خروج از بازی", callback_data=f"leave:{code}")]]))
@@ -275,7 +285,9 @@ async def start_test_game(context: ContextTypes.DEFAULT_TYPE, user, key: str) ->
         user.id,
         f"🧪 بازی آزمایشی {R.SCENARIOS[key]['name']} ساخته شد: شما + {fa(size - 1)} بازیکن ساختگی.\n"
         "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.\n"
-        "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.")
+        "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.\n\n"
+        "👥 می‌خواهید با دوستانتان تست کنید؟ لینک را برایشان بفرستید؛ هر کس وارد شود جای یک بازیکن ساختگی را "
+        "می‌گیرد و نقشش را واقعی دریافت می‌کند.")
     await show(context, g, fresh=True)
 
 
@@ -364,6 +376,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             return
         del g["players"][user.id]
         PLAYER_GAME.pop(user.id, None)
+        sync_fake_players(g)
         await q.answer()
         await q.edit_message_text("از بازی خارج شدید.")
         await show(context, g)
@@ -473,6 +486,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         uid = int(arg)
         if g["players"].pop(uid, None) is not None and PLAYER_GAME.get(uid) == g["code"]:
             del PLAYER_GAME[uid]
+        sync_fake_players(g)
         await q.answer("حذف شد.")
         await show(context, g)
 
@@ -573,12 +587,12 @@ def load_env_token() -> str | None:
 
 BOT_DESCRIPTION = (
     "🎭 MafiaDelft — ربات پخش نقش بازی مافیا\n\n"
-    "گرداننده بازی می‌سازد، سناریو (پدرخوانده یا زودیاک) و نقش‌ها را انتخاب می‌کند "
+    "گرداننده بازی می‌سازد، سناریو (پدرخوانده، زودیاک، جک یا ناتاشا) و نقش‌ها را انتخاب می‌کند "
     "و لینک ورود را در گروه می‌گذارد. بازیکنان با لینک وارد می‌شوند و نقش هر نفر "
     "همین‌جا در پیوی برایش فرستاده می‌شود.\n\n"
     "برای شروع دکمه‌ی Start را بزنید."
 )
-BOT_SHORT_DESCRIPTION = "🎭 پخش نقش بازی مافیا — سناریوهای پدرخوانده و زودیاک"
+BOT_SHORT_DESCRIPTION = "🎭 پخش نقش بازی مافیا — پدرخوانده، زودیاک، جک و ناتاشا"
 BOT_COMMANDS = [
     ("newgame", "ساخت بازی جدید (گرداننده)"),
     ("roles", "توضیح نقش‌های هر سناریو"),

@@ -1,6 +1,8 @@
-"""نقش‌های سناریوی «پدرخوانده» (با نوستراداموس) و منطق پخش نقش‌ها.
+"""نقش‌ها، سناریوها و منطق پخش نقش‌ها.
 
-توضیح نقش‌ها را می‌توانید مستقیم در دیکشنری ROLES ویرایش کنید تا با قوانین گروه شما یکی باشد.
+- ROLES: بانک همه‌ی نقش‌ها (تیم و توضیح). توضیح‌ها را می‌توانید مستقیم ویرایش کنید.
+- SCENARIOS: هر سناریو = لیست نقش‌های قابل انتخاب + چیدمان پیش‌فرض + کارت‌های حرکت آخر.
+  برای سناریوی جدید فقط یک مورد به SCENARIOS اضافه کنید.
 """
 from __future__ import annotations
 
@@ -47,36 +49,12 @@ ROLES = {
         "وگرنه خودتان تیمتان را انتخاب می‌کنید. شلیک شب روی شما اثر ندارد."),
 }
 
-# نام‌های کوتاه/جایگزین که در /setroles پذیرفته می‌شوند
-ALIASES = {
-    "پدر": "پدرخوانده", "گادفادر": "پدرخوانده",
-    "ساول": "ساول گودمن", "گودمن": "ساول گودمن",
-    "مافیا": "مافیای ساده",
-    "واتسون": "دکتر واتسون", "دکتر": "دکتر واتسون",
-    "لئون": "لئون حرفه‌ای",
-    "کین": "همشهری کین",
-    "کنستانتین": "کنستانتین",
-    "نوستر": "نوستراداموس",
-    "شهروند": "شهروند ساده",
-}
-
 MIN_PLAYERS = 4
+MAX_PLAYERS = 30
 DEFAULT_ROLE = "شهروند ساده"
 MAFIA_ORDER = ["پدرخوانده", "ماتادور", "ساول گودمن"]          # بقیه: مافیای ساده
 CITIZEN_ORDER = ["دکتر واتسون", "لئون حرفه‌ای", "همشهری کین", "کنستانتین"]
 NOSTRADAMUS_MIN_PLAYERS = 7
-
-
-def _norm(s: str) -> str:
-    return s.replace("‌", "").replace(" ", "").replace("ي", "ی").replace("ك", "ک")
-
-
-_LOOKUP = {_norm(k): k for k in ROLES} | {_norm(k): v for k, v in ALIASES.items()}
-
-
-def canonical(name: str) -> str:
-    """نام واردشده را به نام رسمی نقش تبدیل می‌کند (اگر شناخته‌شده باشد)."""
-    return _LOOKUP.get(_norm(name), name.strip())
 
 
 def team_of(role: str) -> str:
@@ -87,7 +65,7 @@ def describe(role: str) -> str:
     return ROLES.get(role, (None, "توضیح این نقش را از گرداننده بپرسید."))[1]
 
 
-def default_roles(n: int) -> list[str]:
+def godfather_default(n: int) -> list[str]:
     """چیدمان پیش‌فرض سناریوی پدرخوانده. با ۱۰ نفر دقیقاً چیدمان استاندارد:
     پدرخوانده، ماتادور، ساول گودمن، نوستراداموس، واتسون، لئون، کین، کنستانتین + ۲ شهروند ساده."""
     mafia_count = max(1, n // 3)
@@ -98,45 +76,6 @@ def default_roles(n: int) -> list[str]:
     roles += CITIZEN_ORDER[:specials]
     roles += [DEFAULT_ROLE] * (n - len(roles))
     return roles
-
-
-def parse_roles(text: str) -> dict[str, int]:
-    """'پدرخوانده, مافیا:2, لئون' -> {'پدرخوانده':1, 'مافیای ساده':2, 'لئون حرفه‌ای':1}"""
-    result: dict[str, int] = {}
-    for part in text.replace("،", ",").replace("\n", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        name, count = part, 1
-        if ":" in part:
-            name, _, num = part.rpartition(":")
-            num = num.strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
-            if not num.isdigit() or int(num) < 1:
-                raise ValueError(f"تعداد نامعتبر: «{part}»")
-            count = int(num)
-        name = canonical(name)
-        if not name:
-            raise ValueError(f"نام نقش خالی است: «{part}»")
-        result[name] = result.get(name, 0) + count
-    if not result:
-        raise ValueError("هیچ نقشی وارد نشده.")
-    return result
-
-
-def build_role_list(n: int, custom: dict[str, int] | None) -> list[str]:
-    if custom is None:
-        return default_roles(n)
-    roles = [r for r, c in custom.items() for _ in range(c)]
-    if len(roles) > n:
-        raise ValueError(f"تعداد نقش‌ها ({len(roles)}) از تعداد بازیکنان ({n}) بیشتر است.")
-    roles += [DEFAULT_ROLE] * (n - len(roles))
-    return roles
-
-
-def assign(player_ids: list[int], custom: dict[str, int] | None = None) -> dict[int, str]:
-    roles = build_role_list(len(player_ids), custom)
-    random.SystemRandom().shuffle(roles)
-    return dict(zip(player_ids, roles))
 
 
 def nostradamus_rule(role_list) -> str:
@@ -158,3 +97,46 @@ LAST_MOVE_CARDS = {
     "سکوت بره‌ها": "بازیکن اخراجی یک نفر را انتخاب می‌کند که روز بعد حق صحبت ندارد.",
     "افشای هویت": "بازیکن اخراجی باید نقش خود را برای همه اعلام کند.",
 }
+
+
+# ---------- سناریوها ----------
+# bank: نقش‌هایی که گرداننده در این سناریو می‌تواند با +/− اضافه یا کم کند (به همین ترتیب نشان داده می‌شوند)
+# repeatable: نقش‌هایی که بیشتر از یکی مجازند؛ بقیه حداکثر یکی
+SCENARIOS = {
+    "godfather": {
+        "name": "پدرخوانده (با نوستراداموس)",
+        "bank": ["پدرخوانده", "ماتادور", "ساول گودمن", "مافیای ساده",
+                 "دکتر واتسون", "لئون حرفه‌ای", "همشهری کین", "کنستانتین", "شهروند ساده",
+                 "نوستراداموس"],
+        "repeatable": {"مافیای ساده", "شهروند ساده"},
+        "default": godfather_default,
+        "cards": LAST_MOVE_CARDS,
+    },
+}
+DEFAULT_SCENARIO = "godfather"
+
+
+def default_lineup(scenario: str, n: int) -> dict[str, int]:
+    """چیدمان پیش‌فرض به شکل {نقش: تعداد} به ترتیب بانک سناریو."""
+    sc = SCENARIOS[scenario]
+    roles = sc["default"](n)
+    return {r: roles.count(r) for r in sc["bank"] if r in roles}
+
+
+def max_count(scenario: str, role: str) -> int:
+    return MAX_PLAYERS if role in SCENARIOS[scenario]["repeatable"] else 1
+
+
+def team_counts(lineup: dict[str, int]) -> dict[str, int]:
+    out = {MAFIA: 0, CITIZEN: 0, INDEPENDENT: 0}
+    for r, c in lineup.items():
+        out[team_of(r)] += c
+    return out
+
+
+def assign(player_ids: list[int], lineup: dict[str, int]) -> dict[int, str]:
+    roles = [r for r, c in lineup.items() for _ in range(c)]
+    if len(roles) != len(player_ids):
+        raise ValueError(f"تعداد نقش‌ها ({len(roles)}) با تعداد بازیکنان ({len(player_ids)}) برابر نیست.")
+    random.SystemRandom().shuffle(roles)
+    return dict(zip(player_ids, roles))

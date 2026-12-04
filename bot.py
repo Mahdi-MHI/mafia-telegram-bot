@@ -1,10 +1,12 @@
-"""ربات تلگرام پخش نقش بازی مافیا (سناریوی پدرخوانده).
+"""ربات تلگرام پخش نقش بازی مافیا (MafiaDelft).
 
 همه‌چیز در پیوی انجام می‌شود و ربات هیچ پیامی در گروه نمی‌فرستد:
-- گرداننده در پیوی ربات /newgame می‌زند و یک لینک ورود می‌گیرد.
-- گرداننده لینک را خودش در گروه می‌فرستد؛ بازیکنان با زدن لینک وارد بازی می‌شوند.
-- گرداننده «پخش نقش‌ها» را می‌زند؛ نقش هر نفر در پیوی خودش ارسال می‌شود.
-- بعد از پخش، گرداننده با دکمه «کارت حرکت آخر» یک کارت تصادفی می‌کشد.
+1. گرداننده در پیوی ربات /newgame می‌زند، سناریو و تعداد بازیکن را انتخاب می‌کند
+   و نقش‌ها را با دکمه‌های + و − تنظیم می‌کند.
+2. ربات یک لینک ورود می‌دهد؛ گرداننده آن را در گروه می‌فرستد. فقط به اندازه‌ی ظرفیت بازی
+   می‌توانند وارد شوند.
+3. گرداننده «پخش نقش‌ها» را می‌زند؛ نقش هر نفر در پیوی خودش ارسال می‌شود.
+4. بعد از پخش، گرداننده با دکمه «کارت حرکت آخر» یک کارت تصادفی می‌کشد.
 """
 from __future__ import annotations
 
@@ -28,6 +30,11 @@ GAMES: dict[str, dict] = {}       # کد بازی -> بازی
 MOD_GAME: dict[int, str] = {}     # گرداننده -> کد بازی
 PLAYER_GAME: dict[int, str] = {}  # بازیکن -> کد بازی
 HTML = ParseMode.HTML
+DEFAULT_SIZE = 10
+TEAM_ICON = {R.MAFIA: "🔴", R.CITIZEN: "🔵", R.INDEPENDENT: "⚪"}
+
+# مراحل بازی
+SCENARIO, SIZE, ROLES, LOBBY, DEALT = "scenario", "size", "roles", "lobby", "dealt"
 
 
 def esc(s: str) -> str:
@@ -35,17 +42,22 @@ def esc(s: str) -> str:
 
 
 def mention(uid: int, name: str) -> str:
-    return f'<a href="tg://user?id={uid}">{esc(name)}</a>'
+    return f'<a href="tg://user?id={uid}">{esc(name)}</a>' if uid > 0 else esc(name)
 
 
-def new_game(mod_id: int, mod_name: str, players: dict | None = None, custom=None) -> dict:
+def fa(n: int) -> str:
+    return str(n).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+# ---------- وضعیت بازی ----------
+
+def new_game(mod_id: int, mod_name: str) -> dict:
     code = secrets.token_urlsafe(6)
-    g = {"code": code, "mod": mod_id, "mod_name": mod_name, "players": dict(players or {}),
-         "custom": custom, "lobby_msg": None, "dealt": False, "assignment": {}, "cards": []}
+    g = {"code": code, "mod": mod_id, "mod_name": mod_name, "stage": SCENARIO,
+         "scenario": None, "size": DEFAULT_SIZE, "lineup": {}, "published": False,
+         "players": {}, "msg": None, "assignment": {}, "cards": []}
     GAMES[code] = g
     MOD_GAME[mod_id] = code
-    for uid in g["players"]:
-        PLAYER_GAME[uid] = code
     return g
 
 
@@ -63,39 +75,96 @@ def mod_game(uid: int) -> dict | None:
     return GAMES.get(code) if code else None
 
 
-# ---------- پیام لابی (فقط در پیوی گرداننده) ----------
-
-def lobby_text(g: dict, bot_username: str) -> str:
-    link = f"https://t.me/{bot_username}?start=j_{g['code']}"
-    n = len(g["players"])
-    lines = ["🎭 <b>بازی مافیا — سناریوی پدرخوانده</b>\n",
-             "🔗 این لینک را در گروه بفرستید تا بازیکنان وارد شوند:",
-             f"<code>{link}</code>\n",
-             f"<b>بازیکنان ({n}):</b>"]
-    lines += [f"{i}. {mention(u, name) if u > 0 else esc(name)}" for i, (u, name) in enumerate(g["players"].items(), 1)] or ["هنوز کسی وارد نشده."]
-    if g["custom"]:
-        lines.append("\n<b>نقش‌های تنظیم‌شده:</b> " + "، ".join(f"{esc(r)}×{c}" for r, c in g["custom"].items())
-                     + " (بقیه شهروند ساده)")
-    elif n >= R.MIN_PLAYERS:
-        lines.append("\n<b>نقش‌ها:</b> " + "، ".join(esc(r) for r in R.default_roles(n)))
-    lines.append("\nتغییر نقش‌ها: /setroles")
-    return "\n".join(lines)
+def lineup_total(g: dict) -> int:
+    return sum(g["lineup"].values())
 
 
-def lobby_kb(g: dict) -> Kb:
-    rows = [[Btn("🎲 پخش نقش‌ها", callback_data="deal")]]
-    if g["players"]:
-        rows.append([Btn("👤 حذف بازیکن", callback_data="kickmenu")])
-    rows.append([Btn("❌ لغو بازی", callback_data="cancel")])
-    return Kb(rows)
+def lineup_text(lineup: dict[str, int]) -> str:
+    return "، ".join(f"{esc(r)}" + (f" ×{fa(c)}" if c > 1 else "") for r, c in lineup.items() if c)
 
 
-async def show_lobby(context: ContextTypes.DEFAULT_TYPE, g: dict, fresh: bool = False) -> None:
+def teams_text(lineup: dict[str, int]) -> str:
+    t = R.team_counts(lineup)
+    parts = [f"{TEAM_ICON[k]} {k} {fa(v)}" for k, v in t.items() if v or k != R.INDEPENDENT]
+    return " | ".join(parts)
+
+
+# ---------- پیام کنترل گرداننده (یک پیام که در هر مرحله عوض می‌شود) ----------
+
+def render(g: dict, bot_username: str) -> tuple[str, Kb]:
+    st = g["stage"]
+    sc_name = R.SCENARIOS[g["scenario"]]["name"] if g["scenario"] else ""
+
+    if st == SCENARIO:
+        rows = [[Btn(f"🎬 {sc['name']}", callback_data=f"sc:{key}")] for key, sc in R.SCENARIOS.items()]
+        rows.append([Btn("❌ لغو", callback_data="cancel")])
+        return "🎭 <b>بازی جدید</b>\n\nسناریو را انتخاب کنید:", Kb(rows)
+
+    if st == SIZE:
+        text = (f"🎭 <b>{esc(sc_name)}</b>\n\n👥 بازی چند نفره است؟ (بدون گرداننده)\n\n"
+                f"<b>{fa(g['size'])} نفر</b>")
+        if g["players"]:
+            text += f"\n\n({fa(len(g['players']))} نفر الان وارد شده‌اند)"
+        rows = [[Btn("➖", callback_data="sz:-1"), Btn(f"{fa(g['size'])} نفر", callback_data="noop"),
+                 Btn("➕", callback_data="sz:+1")],
+                [Btn("✅ ادامه: انتخاب نقش‌ها", callback_data="sz:ok")]]
+        if not g["published"]:
+            rows.append([Btn("↩️ تغییر سناریو", callback_data="sz:back")])
+        return text, Kb(rows)
+
+    if st == ROLES:
+        total, size = lineup_total(g), g["size"]
+        if total == size:
+            status = f"✅ جمع نقش‌ها: {fa(total)} از {fa(size)}"
+        elif total < size:
+            status = f"⚠️ جمع نقش‌ها: {fa(total)} از {fa(size)} — {fa(size - total)} نقش کم است"
+        else:
+            status = f"⚠️ جمع نقش‌ها: {fa(total)} از {fa(size)} — {fa(total - size)} نقش اضافه است"
+        text = (f"🎭 <b>{esc(sc_name)}</b> — {fa(size)} نفر\n\n"
+                f"با ➕ و ➖ نقش‌ها را اضافه یا کم کنید. روی اسم نقش بزنید تا توضیحش را ببینید.\n\n"
+                f"{teams_text(g['lineup'])}\n{status}")
+        rows = []
+        for i, role in enumerate(R.SCENARIOS[g["scenario"]]["bank"]):
+            c = g["lineup"].get(role, 0)
+            label = f"{TEAM_ICON[R.team_of(role)]} {role}" + (f" ({fa(c)})" if c else " —")
+            rows.append([Btn("➖", callback_data=f"rm:{i}"), Btn(label, callback_data=f"ri:{i}"),
+                         Btn("➕", callback_data=f"rp:{i}")])
+        rows.append([Btn("♻️ چیدمان پیش‌فرض", callback_data="ro:reset"),
+                     Btn("👥 تعداد بازیکن", callback_data="ro:size")])
+        rows.append([Btn("✅ تأیید نقش‌ها", callback_data="ro:ok")])
+        return text, Kb(rows)
+
+    if st == LOBBY:
+        link = f"https://t.me/{bot_username}?start=j_{g['code']}"
+        n, size = len(g["players"]), g["size"]
+        lines = [f"🎭 <b>{esc(sc_name)}</b> — {fa(size)} نفر\n",
+                 "🔗 این لینک را در گروه بفرستید:",
+                 f"<code>{link}</code>\n",
+                 f"<b>بازیکنان ({fa(n)} از {fa(size)}):</b>"]
+        lines += [f"{i}. {mention(u, name)}" for i, (u, name) in enumerate(g["players"].items(), 1)] \
+            or ["هنوز کسی وارد نشده."]
+        if n >= size:
+            lines.append("✅ ظرفیت پر شد. کس دیگری نمی‌تواند وارد شود.")
+        lines.append(f"\n<b>نقش‌ها:</b> {lineup_text(g['lineup'])}\n{teams_text(g['lineup'])}")
+        rows = [[Btn("🎲 پخش نقش‌ها", callback_data="deal")],
+                [Btn("✏️ نقش‌ها و تعداد", callback_data="edit")]]
+        if g["players"]:
+            rows.append([Btn("👤 حذف بازیکن", callback_data="kickmenu")])
+        rows.append([Btn("❌ لغو بازی", callback_data="cancel")])
+        return "\n".join(lines), Kb(rows)
+
+    return "", Kb([])
+
+
+async def show(context: ContextTypes.DEFAULT_TYPE, g: dict, fresh: bool = False) -> None:
+    """پیام کنترل گرداننده را با مرحله‌ی فعلی به‌روز می‌کند (یا پیام تازه می‌فرستد)."""
+    if g["stage"] == DEALT:
+        return
     username = (await context.bot.get_me()).username
-    text, kb = lobby_text(g, username), lobby_kb(g)
-    if g["lobby_msg"] and not fresh:
+    text, kb = render(g, username)
+    if g["msg"] and not fresh:
         try:
-            await context.bot.edit_message_text(text, g["mod"], g["lobby_msg"], parse_mode=HTML,
+            await context.bot.edit_message_text(text, g["mod"], g["msg"], parse_mode=HTML,
                                                 reply_markup=kb, disable_web_page_preview=True)
             return
         except BadRequest as e:
@@ -103,49 +172,56 @@ async def show_lobby(context: ContextTypes.DEFAULT_TYPE, g: dict, fresh: bool = 
                 return
     msg = await context.bot.send_message(g["mod"], text, parse_mode=HTML, reply_markup=kb,
                                          disable_web_page_preview=True)
-    g["lobby_msg"] = msg.message_id
+    g["msg"] = msg.message_id
 
 
 # ---------- دستورات ----------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    user = update.effective_user
     arg = context.args[0] if context.args else ""
     if arg.startswith("j_"):
         await join(update, context, arg[2:])
         return
     await update.message.reply_text(
-        "🎭 <b>MafiaDelft</b>\n\nسلام! 👋 من نقش‌های بازی مافیا (سناریوی پدرخوانده) را پخش می‌کنم.\n\n"
-        "🎩 <b>گرداننده:</b> /newgame بزنید، لینک ورود را در گروه بفرستید و بعد «پخش نقش‌ها» را بزنید.\n"
+        "🎭 <b>MafiaDelft</b>\n\nسلام! 👋 من نقش‌های بازی مافیا را پخش می‌کنم.\n\n"
+        "🎩 <b>گرداننده:</b> /newgame بزنید، سناریو و نقش‌ها را انتخاب کنید، "
+        "لینک ورود را در گروه بفرستید و بعد «پخش نقش‌ها» را بزنید.\n"
         "🙋 <b>بازیکن:</b> روی لینکی که گرداننده فرستاده بزنید؛ نقشتان همین‌جا می‌آید.\n\n"
         "لیست نقش‌ها و کارت‌ها: /roles", parse_mode=HTML)
 
 
 async def join(update: Update, context: ContextTypes.DEFAULT_TYPE, code: str) -> None:
     user = update.effective_user
+    reply = update.message.reply_text
     g = GAMES.get(code)
-    if not g:
-        await update.message.reply_text("این لینک دیگر معتبر نیست. لینک جدید را از گرداننده بگیرید.")
+    if not g or not g["published"]:
+        await reply("این لینک دیگر معتبر نیست. لینک جدید را از گرداننده بگیرید.")
         return
     if user.id == g["mod"]:
-        await update.message.reply_text("شما گرداننده‌ی این بازی هستید و نمی‌توانید بازیکن باشید.")
+        await reply("شما گرداننده‌ی این بازی هستید و نمی‌توانید بازیکن باشید.")
         return
-    if g["dealt"]:
-        await update.message.reply_text("نقش‌های این بازی قبلاً پخش شده.")
+    if g["stage"] == DEALT:
+        if user.id in g["players"]:
+            await reply("شما در این بازی هستید و نقشتان قبلاً برایتان فرستاده شده. پیام‌های بالا را ببینید.")
+        else:
+            await reply("نقش‌های این بازی پخش شده و بازی شروع شده است. دیگر نمی‌توانید وارد شوید.")
         return
     if user.id in g["players"]:
-        await update.message.reply_text("شما قبلاً وارد این بازی شده‌اید. منتظر پخش نقش‌ها بمانید.")
+        await reply("شما قبلاً وارد این بازی شده‌اید. منتظر پخش نقش‌ها بمانید.")
+        return
+    if len(g["players"]) >= g["size"]:
+        await reply(f"⛔ ظرفیت این بازی ({fa(g['size'])} نفر) پر شده است.")
         return
     old = GAMES.get(PLAYER_GAME.get(user.id, ""))
-    if old and not old["dealt"] and user.id in old["players"]:
+    if old and old["stage"] != DEALT and user.id in old["players"]:
         del old["players"][user.id]
-        await show_lobby(context, old)
+        await show(context, old)
     g["players"][user.id] = user.full_name
     PLAYER_GAME[user.id] = code
     await update.message.reply_text(
         f"✅ وارد بازی شدید (گرداننده: {esc(g['mod_name'])}).\nنقش شما بعد از پخش، همین‌جا ارسال می‌شود.",
         parse_mode=HTML, reply_markup=Kb([[Btn("🚪 خروج از بازی", callback_data=f"leave:{code}")]]))
-    await show_lobby(context, g)
+    await show(context, g)
 
 
 async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -154,7 +230,7 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
-    await show_lobby(context, g, fresh=True)
+    await show(context, g, fresh=True)
 
 
 async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -163,48 +239,30 @@ async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     old = mod_game(user.id)
     if old:
         end_game(old)
-    fakes = {-i: f"بازیکن آزمایشی {i}" for i in range(1, 10)}
-    g = new_game(user.id, user.full_name, {user.id: user.full_name, **fakes})
-    PLAYER_GAME.pop(user.id, None)
+    g = new_game(user.id, user.full_name)
+    g.update(scenario=R.DEFAULT_SCENARIO, size=DEFAULT_SIZE, stage=LOBBY, published=True,
+             lineup=R.default_lineup(R.DEFAULT_SCENARIO, DEFAULT_SIZE),
+             players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, DEFAULT_SIZE)}})
     await update.message.reply_text(
         "🧪 بازی آزمایشی ساخته شد: شما + ۹ بازیکن ساختگی.\n"
-        "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.")
-    await show_lobby(context, g, fresh=True)
+        "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.\n"
+        "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.")
+    await show(context, g, fresh=True)
 
 
 async def roles_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    lines = ["🎬 <b>سناریوی پدرخوانده (با نوستراداموس)</b>",
-             "چیدمان استاندارد ۱۰ نفره: " + "، ".join(esc(r) for r in R.default_roles(10))]
-    for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
-        lines.append(f"\n<b>— تیم {team} —</b>")
-        lines += [f"• <b>{esc(name)}</b>: {esc(desc)}" for name, (t, desc) in R.ROLES.items() if t == team]
-    lines.append("\n<b>— کارت‌های حرکت آخر —</b>")
-    lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in R.LAST_MOVE_CARDS.items()]
-    await update.message.reply_text("\n".join(lines), parse_mode=HTML)
-
-
-async def setroles(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    g = mod_game(update.effective_user.id)
-    if not g or g["dealt"]:
-        await update.message.reply_text("اول با /newgame یک بازی بسازید.")
-        return
-    text = " ".join(context.args).strip()
-    if not text:
-        await update.message.reply_text(
-            "نمونه:\n/setroles پدرخوانده, ماتادور, ساول, نوستراداموس, واتسون, لئون, کین, کنستانتین\n"
-            "برای تعداد بیشتر از یک نقش: مافیا:2\n"
-            "بقیه بازیکنان شهروند ساده می‌شوند.\n"
-            "برگشت به چیدمان پیش‌فرض: /setroles پیش‌فرض")
-        return
-    if text in ("پیش‌فرض", "پیش فرض", "default"):
-        g["custom"] = None
-    else:
-        try:
-            g["custom"] = R.parse_roles(text)
-        except ValueError as e:
-            await update.message.reply_text(f"❗ {e}")
-            return
-    await show_lobby(context, g, fresh=True)
+    for sc in R.SCENARIOS.values():
+        lines = [f"🎬 <b>سناریوی {esc(sc['name'])}</b>",
+                 "چیدمان ۱۰ نفره: " + "، ".join(esc(r) for r in sc["default"](10))]
+        for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
+            team_roles = [r for r in sc["bank"] if R.team_of(r) == team]
+            if team_roles:
+                lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}</b>")
+                lines += [f"• <b>{esc(r)}</b>: {esc(R.describe(r))}" for r in team_roles]
+        if sc["cards"]:
+            lines.append("\n<b>🃏 کارت‌های حرکت آخر</b>")
+            lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in sc["cards"].items()]
+        await update.message.reply_text("\n".join(lines), parse_mode=HTML)
 
 
 # ---------- دکمه‌ها ----------
@@ -216,98 +274,180 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     if data.startswith("leave:"):
         g = GAMES.get(data[6:])
-        if not g or g["dealt"] or user.id not in g["players"]:
+        if not g or g["stage"] == DEALT or user.id not in g["players"]:
             await q.answer("دیگر امکان خروج نیست.", show_alert=True)
             return
         del g["players"][user.id]
         PLAYER_GAME.pop(user.id, None)
         await q.answer()
         await q.edit_message_text("از بازی خارج شدید.")
-        await show_lobby(context, g)
+        await show(context, g)
         return
 
     g = mod_game(user.id)
     if not g:
         await q.answer("بازی فعالی ندارید. /newgame", show_alert=True)
         return
+    st = g["stage"]
+    kind, _, arg = data.partition(":")
 
-    if data == "cancel":
+    if data == "noop":
+        await q.answer()
+
+    elif data == "cancel":
         end_game(g)
         await q.answer()
         await q.edit_message_text("❌ بازی لغو شد. بازی جدید: /newgame")
 
-    elif data == "kickmenu" and not g["dealt"]:
+    # --- انتخاب سناریو ---
+    elif kind == "sc" and st == SCENARIO and arg in R.SCENARIOS:
+        g["scenario"], g["stage"] = arg, SIZE
+        await q.answer()
+        await show(context, g)
+
+    # --- تعداد بازیکن ---
+    elif kind == "sz" and st == SIZE:
+        if arg in ("-1", "+1"):
+            new = g["size"] + int(arg)
+            if not R.MIN_PLAYERS <= new <= R.MAX_PLAYERS:
+                await q.answer(f"تعداد باید بین {fa(R.MIN_PLAYERS)} و {fa(R.MAX_PLAYERS)} باشد.", show_alert=True)
+                return
+            g["size"] = new
+            await q.answer()
+        elif arg == "ok":
+            if len(g["players"]) > g["size"]:
+                await q.answer(f"{fa(len(g['players']))} نفر وارد شده‌اند؛ تعداد نمی‌تواند کمتر باشد. "
+                               "اول با «حذف بازیکن» کسی را بیرون کنید.", show_alert=True)
+                return
+            if lineup_total(g) != g["size"]:
+                g["lineup"] = R.default_lineup(g["scenario"], g["size"])
+            g["stage"] = ROLES
+            await q.answer()
+        elif arg == "back" and not g["published"]:
+            g["stage"] = SCENARIO
+            await q.answer()
+        await show(context, g)
+
+    # --- ویرایش نقش‌ها ---
+    elif kind in ("rp", "rm", "ri") and st == ROLES:
+        bank = R.SCENARIOS[g["scenario"]]["bank"]
+        role = bank[int(arg)]
+        c = g["lineup"].get(role, 0)
+        if kind == "ri":
+            await q.answer(f"{role} ({R.team_of(role)}): {R.describe(role)}"[:195], show_alert=True)
+            return
+        if kind == "rp":
+            if c >= R.max_count(g["scenario"], role):
+                await q.answer(f"«{role}» فقط یکی می‌تواند باشد.", show_alert=True)
+                return
+            c += 1
+        else:
+            if c == 0:
+                await q.answer()
+                return
+            c -= 1
+        # ترتیب نقش‌ها همان ترتیب بانک بماند
+        g["lineup"][role] = c
+        g["lineup"] = {r: g["lineup"][r] for r in bank if g["lineup"].get(r)}
+        await q.answer()
+        await show(context, g)
+
+    elif kind == "ro" and st == ROLES:
+        if arg == "reset":
+            g["lineup"] = R.default_lineup(g["scenario"], g["size"])
+            await q.answer("چیدمان پیش‌فرض برگشت.")
+        elif arg == "size":
+            g["stage"] = SIZE
+            await q.answer()
+        elif arg == "ok":
+            total = lineup_total(g)
+            if total != g["size"]:
+                diff = g["size"] - total
+                msg = f"{fa(diff)} نقش کم است" if diff > 0 else f"{fa(-diff)} نقش اضافه است"
+                await q.answer(f"⚠️ {msg}. جمع نقش‌ها باید {fa(g['size'])} باشد.", show_alert=True)
+                return
+            g["stage"], g["published"] = LOBBY, True
+            await q.answer()
+        await show(context, g)
+
+    # --- لابی ---
+    elif data == "edit" and st == LOBBY:
+        g["stage"] = ROLES
+        await q.answer()
+        await show(context, g)
+
+    elif data == "kickmenu" and st == LOBBY:
         rows = [[Btn(f"❌ {name}", callback_data=f"kick:{uid}")] for uid, name in g["players"].items()]
         rows.append([Btn("↩️ برگشت", callback_data="back")])
         await q.answer()
         await q.edit_message_reply_markup(Kb(rows))
 
-    elif data.startswith("kick:") and not g["dealt"]:
-        uid = int(data[5:])
-        if g["players"].pop(uid, None) is not None:
-            PLAYER_GAME.pop(uid, None)
+    elif kind == "kick" and st == LOBBY:
+        uid = int(arg)
+        if g["players"].pop(uid, None) is not None and PLAYER_GAME.get(uid) == g["code"]:
+            del PLAYER_GAME[uid]
         await q.answer("حذف شد.")
-        await show_lobby(context, g)
+        await show(context, g)
 
-    elif data == "back":
+    elif data == "back" and st == LOBBY:
         await q.answer()
-        await show_lobby(context, g)
+        await show(context, g)
 
-    elif data == "deal" and not g["dealt"]:
+    elif data == "deal" and st == LOBBY:
         await deal(q, context, g)
 
-    elif data == "card" and g["dealt"]:
+    # --- بعد از پخش ---
+    elif data == "card" and st == DEALT:
         await draw_card(q, context, g)
 
-    elif data == "again" and g["dealt"]:
+    elif data == "again" and st == DEALT:
         await q.answer()
         await q.edit_message_reply_markup(None)
-        players, custom = g["players"], g["custom"]
-        end_game(g)
-        await show_lobby(context, new_game(user.id, user.full_name, players, custom), fresh=True)
+        g.update(stage=LOBBY, assignment={}, cards=[])
+        await show(context, g, fresh=True)
 
     else:
         await q.answer("این دکمه دیگر فعال نیست.")
 
 
 async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
-    players = g["players"]
-    if len(players) < R.MIN_PLAYERS:
-        await q.answer(f"حداقل {R.MIN_PLAYERS} بازیکن لازم است.", show_alert=True)
+    players, size = g["players"], g["size"]
+    if len(players) != size:
+        missing = size - len(players)
+        await q.answer(f"هنوز {fa(missing)} نفر کم است ({fa(len(players))} از {fa(size)}). "
+                       "منتظر بمانید یا با «نقش‌ها و تعداد» تعداد را کم کنید.", show_alert=True)
         return
-    try:
-        R.build_role_list(len(players), g["custom"])
-    except ValueError as e:
-        await q.answer(str(e), show_alert=True)
+    if lineup_total(g) != size:
+        await q.answer("جمع نقش‌ها با تعداد بازیکنان برابر نیست. «نقش‌ها و تعداد» را بزنید.", show_alert=True)
         return
 
     await q.answer("در حال پخش نقش‌ها...")
-    assignment = R.assign(list(players), g["custom"])
+    assignment = R.assign(list(players), g["lineup"])
     role_list = list(assignment.values())
     failed = []
     for uid, role in assignment.items():
         if uid < 0:  # بازیکن ساختگی بازی آزمایشی
             continue
         desc = R.nostradamus_rule(role_list) if role == "نوستراداموس" else R.describe(role)
-        text = f"🎭 نقش شما: <b>{esc(role)}</b>\nتیم: {R.team_of(role)}\n\n{esc(desc)}"
+        text = (f"🎭 نقش شما: <b>{esc(role)}</b>\nتیم: {TEAM_ICON[R.team_of(role)]} {R.team_of(role)}\n\n"
+                f"{esc(desc)}")
         try:
             await context.bot.send_message(uid, text, parse_mode=HTML)
         except (Forbidden, BadRequest):
             failed.append(players[uid])
 
-    g["dealt"] = True
-    g["assignment"] = assignment
-    g["cards"] = list(R.LAST_MOVE_CARDS)
+    g.update(stage=DEALT, assignment=assignment)
+    g["cards"] = list(R.SCENARIOS[g["scenario"]]["cards"])
     random.SystemRandom().shuffle(g["cards"])
 
-    order = {r: i for i, r in enumerate(R.ROLES)}
-    lines = ["📋 <b>لیست نقش‌ها (فقط برای شما):</b>"]
+    order = {r: i for i, r in enumerate(R.SCENARIOS[g["scenario"]]["bank"])}
+    lines = [f"📋 <b>لیست نقش‌ها — {esc(R.SCENARIOS[g['scenario']]['name'])}</b> (فقط برای شما)"]
     for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
         rows = sorted(((u, r) for u, r in assignment.items() if R.team_of(r) == team),
                       key=lambda x: order.get(x[1], len(order)))
         if rows:
-            lines.append(f"\n<b>تیم {team}:</b>")
-            lines += [f"• {mention(u, players[u]) if u > 0 else esc(players[u])} — <b>{esc(r)}</b>" for u, r in rows]
+            lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}:</b>")
+            lines += [f"• {mention(u, players[u])} — <b>{esc(r)}</b>" for u, r in rows]
     if failed:
         lines.append("\n⚠️ ارسال نقش به این افراد ناموفق بود (ربات را بلاک کرده‌اند):\n"
                      + "\n".join(f"• {esc(n)}" for n in failed))
@@ -315,8 +455,11 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
 
 
 def after_deal_kb(g: dict) -> Kb:
-    return Kb([[Btn(f"🃏 کارت حرکت آخر ({len(g['cards'])} باقی‌مانده)", callback_data="card")],
-               [Btn("🔁 دست جدید با همین بازیکن‌ها", callback_data="again")]])
+    rows = []
+    if R.SCENARIOS[g["scenario"]]["cards"]:
+        rows.append([Btn(f"🃏 کارت حرکت آخر ({fa(len(g['cards']))} باقی‌مانده)", callback_data="card")])
+    rows.append([Btn("🔁 دست جدید با همین بازیکن‌ها", callback_data="again")])
+    return Kb(rows)
 
 
 async def draw_card(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
@@ -326,8 +469,8 @@ async def draw_card(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     card = g["cards"].pop()
     await q.answer()
     await q.edit_message_reply_markup(after_deal_kb(g))
-    await context.bot.send_message(g["mod"], f"🃏 کارت حرکت آخر: <b>{esc(card)}</b>\n\n{esc(R.LAST_MOVE_CARDS[card])}",
-                                   parse_mode=HTML)
+    desc = R.SCENARIOS[g["scenario"]]["cards"][card]
+    await context.bot.send_message(g["mod"], f"🃏 کارت حرکت آخر: <b>{esc(card)}</b>\n\n{esc(desc)}", parse_mode=HTML)
 
 
 def load_env_token() -> str | None:
@@ -349,7 +492,6 @@ def main() -> None:
     private = filters.ChatType.PRIVATE  # ربات در گروه به هیچ دستوری جواب نمی‌دهد
     app.add_handler(CommandHandler("start", start, filters=private))
     app.add_handler(CommandHandler("newgame", newgame, filters=private))
-    app.add_handler(CommandHandler("setroles", setroles, filters=private))
     app.add_handler(CommandHandler("roles", roles_cmd, filters=private))
     app.add_handler(CommandHandler("testgame", testgame, filters=private))
     app.add_handler(CallbackQueryHandler(on_button))

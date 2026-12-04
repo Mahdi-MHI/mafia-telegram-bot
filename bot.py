@@ -118,12 +118,15 @@ def render(g: dict, bot_username: str) -> tuple[str, Kb]:
     if st == SCENARIO:
         rows = [[Btn(f"🎬 {sc['name']}", callback_data=f"sc:{key}")] for key, sc in R.SCENARIOS.items()]
         rows.append([Btn("❌ لغو", callback_data="cancel")])
-        return "🎭 <b>بازی جدید</b>\n\nسناریو را انتخاب کنید:", Kb(rows)
+        title = "🧪 <b>بازی آزمایشی</b>" if g["test"] else "🎭 <b>بازی جدید</b>"
+        return f"{title}\n\nسناریو را انتخاب کنید:", Kb(rows)
 
     if st == SIZE:
         text = (f"🎭 <b>{esc(sc_name)}</b>\n\n👥 بازی چند نفره است؟ (بدون گرداننده)\n\n"
                 f"<b>{fa(g['size'])} نفر</b>")
-        if g["players"]:
+        if g["test"]:
+            text += "\n\n🧪 شما هم یکی از بازیکن‌ها هستید؛ جای بقیه بازیکن ساختگی گذاشته می‌شود."
+        elif g["players"]:
             text += f"\n\n({fa(len(g['players']))} نفر الان وارد شده‌اند)"
         rows = [[Btn("➖", callback_data="sz:-1"), Btn(f"{fa(g['size'])} نفر", callback_data="noop"),
                  Btn("➕", callback_data="sz:+1")],
@@ -266,28 +269,18 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """بازی آزمایشی برای تست تنهایی: اول سناریو را می‌پرسد."""
-    rows = [[Btn(f"🧪 {sc['name']}", callback_data=f"test:{key}")] for key, sc in R.SCENARIOS.items()]
-    await update.message.reply_text("🧪 بازی آزمایشی با کدام سناریو؟", reply_markup=Kb(rows))
-
-
-async def start_test_game(context: ContextTypes.DEFAULT_TYPE, user, key: str) -> None:
-    """بازی آزمایشی: خود گرداننده + بازیکنان ساختگی، با چیدمان استاندارد سناریو."""
+    """بازی آزمایشی: دقیقاً مثل بازی واقعی (سناریو ← تعداد ← نقش‌ها)، ولی جای خالی را بازیکن ساختگی پر می‌کند."""
+    user = update.effective_user
     old = mod_game(user.id)
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
-    size = R.SCENARIOS[key]["standard"]
-    g.update(scenario=key, size=size, stage=LOBBY, published=True, test=True,
-             lineup=R.standard_lineup(key),
-             players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, size)}})
-    await context.bot.send_message(
-        user.id,
-        f"🧪 بازی آزمایشی {R.SCENARIOS[key]['name']} ساخته شد: شما + {fa(size - 1)} بازیکن ساختگی.\n"
-        "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.\n"
-        "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.\n\n"
-        "👥 می‌خواهید با دوستانتان تست کنید؟ لینک را برایشان بفرستید؛ هر کس وارد شود جای یک بازیکن ساختگی را "
-        "می‌گیرد و نقشش را واقعی دریافت می‌کند.")
+    g.update(test=True, players={user.id: user.full_name})
+    await update.message.reply_text(
+        "🧪 <b>بازی آزمایشی</b>\n\nمثل بازی واقعی سناریو، تعداد و نقش‌ها را انتخاب کنید. "
+        "شما هم یکی از بازیکن‌ها هستید و نقشتان برایتان می‌آید؛ جای بقیه بازیکن ساختگی گذاشته می‌شود.\n"
+        "👥 اگر لینک را برای دوستانتان بفرستید، هر کس وارد شود جای یک بازیکن ساختگی را می‌گیرد.",
+        parse_mode=HTML)
     await show(context, g, fresh=True)
 
 
@@ -359,14 +352,6 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                                                reply_markup=back if i == len(parts) else None)
         else:
             await q.edit_message_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
-        return
-
-    if data.startswith("test:"):
-        key = data[5:]
-        await q.answer()
-        if key in R.SCENARIOS:
-            await q.edit_message_reply_markup(None)
-            await start_test_game(context, user, key)
         return
 
     if data.startswith("leave:"):
@@ -532,6 +517,8 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
         desc = R.nostradamus_rule(role_list) if role == "نوستراداموس" else R.describe(role, g["scenario"])
         text = (f"🎭 نقش شما: <b>{esc(role)}</b>\nتیم: {TEAM_ICON[R.team_of(role)]} {R.team_of(role)}\n\n"
                 f"{esc(desc)}")
+        if any(ch in desc for ch in "۰۱۲۳۴۵۶۷۸۹"):  # فقط نقش‌هایی که در توضیحشان عدد آمده
+            text += "\n\nℹ️ <i>عددها برای بازی استاندارد است؛ اگر گرداننده عدد دیگری اعلام کند، حرف گرداننده ملاک است.</i>"
         try:
             await context.bot.send_message(uid, text, parse_mode=HTML)
         except (Forbidden, BadRequest):

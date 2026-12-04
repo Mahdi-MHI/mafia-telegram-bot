@@ -124,7 +124,10 @@ def render(g: dict, bot_username: str) -> tuple[str, Kb]:
                 f"با ➕ و ➖ نقش‌ها را اضافه یا کم کنید. روی اسم نقش بزنید تا توضیحش را ببینید.\n\n"
                 f"{teams_text(g['lineup'])}\n{status}")
         rows = []
-        for i, role in enumerate(R.SCENARIOS[g["scenario"]]["bank"]):
+        core = R.SCENARIOS[g["scenario"]]["bank"]
+        for i, role in enumerate(R.full_bank(g["scenario"])):
+            if i == len(core):
+                rows.append([Btn("➕ بانک نقش اضافه ➕", callback_data="noop")])
             c = g["lineup"].get(role, 0)
             label = f"{TEAM_ICON[R.team_of(role)]} {role}" + (f" ({fa(c)})" if c else " —")
             rows.append([Btn("➖", callback_data=f"rm:{i}"), Btn(label, callback_data=f"ri:{i}"),
@@ -259,6 +262,9 @@ async def roles_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if team_roles:
                 lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}</b>")
                 lines += [f"• <b>{esc(r)}</b>: {esc(R.describe(r))}" for r in team_roles]
+        if sc.get("extras"):
+            lines.append("\n<b>➕ بانک نقش اضافه</b> (با ➕ در ساخت بازی اضافه می‌شوند)")
+            lines += [f"• {TEAM_ICON[R.team_of(r)]} <b>{esc(r)}</b>: {esc(R.describe(r))}" for r in sc["extras"]]
         if sc["cards"]:
             lines.append("\n<b>🃏 کارت‌های حرکت آخر</b>")
             lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in sc["cards"].items()]
@@ -330,7 +336,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     # --- ویرایش نقش‌ها ---
     elif kind in ("rp", "rm", "ri") and st == ROLES:
-        bank = R.SCENARIOS[g["scenario"]]["bank"]
+        bank = R.full_bank(g["scenario"])
         role = bank[int(arg)]
         c = g["lineup"].get(role, 0)
         if kind == "ri":
@@ -440,7 +446,7 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     g["cards"] = list(R.SCENARIOS[g["scenario"]]["cards"])
     random.SystemRandom().shuffle(g["cards"])
 
-    order = {r: i for i, r in enumerate(R.SCENARIOS[g["scenario"]]["bank"])}
+    order = {r: i for i, r in enumerate(R.full_bank(g["scenario"]))}
     lines = [f"📋 <b>لیست نقش‌ها — {esc(R.SCENARIOS[g['scenario']]['name'])}</b> (فقط برای شما)"]
     for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
         rows = sorted(((u, r) for u, r in assignment.items() if R.team_of(r) == team),

@@ -265,7 +265,7 @@ async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def roles_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     for sc in R.SCENARIOS.values():
         lines = [f"🎬 <b>سناریوی {esc(sc['name'])}</b>",
-                 "چیدمان ۱۰ نفره: " + "، ".join(esc(r) for r in sc["default"](10))]
+                 f"چیدمان استاندارد {fa(sc['standard'])} نفره: " + "، ".join(esc(r) for r in sc["default"](sc["standard"]))]
         for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
             team_roles = [r for r in sc["bank"] if R.team_of(r) == team]
             if team_roles:
@@ -317,6 +317,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     # --- انتخاب سناریو ---
     elif kind == "sc" and st == SCENARIO and arg in R.SCENARIOS:
         g["scenario"], g["stage"] = arg, SIZE
+        g["size"], g["lineup"] = R.SCENARIOS[arg]["standard"], {}
         await q.answer()
         await show(context, g)
 

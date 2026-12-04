@@ -551,11 +551,36 @@ def load_env_token() -> str | None:
     return None
 
 
+BOT_DESCRIPTION = (
+    "🎭 MafiaDelft — ربات پخش نقش بازی مافیا\n\n"
+    "گرداننده بازی می‌سازد، سناریو (پدرخوانده یا زودیاک) و نقش‌ها را انتخاب می‌کند "
+    "و لینک ورود را در گروه می‌گذارد. بازیکنان با لینک وارد می‌شوند و نقش هر نفر "
+    "همین‌جا در پیوی برایش فرستاده می‌شود.\n\n"
+    "برای شروع دکمه‌ی Start را بزنید."
+)
+BOT_SHORT_DESCRIPTION = "🎭 پخش نقش بازی مافیا — سناریوهای پدرخوانده و زودیاک"
+BOT_COMMANDS = [
+    ("newgame", "ساخت بازی جدید (گرداننده)"),
+    ("roles", "توضیح نقش‌های هر سناریو"),
+    ("testgame", "بازی آزمایشی با بازیکن‌های ساختگی"),
+]
+
+
+async def post_init(app: Application) -> None:
+    """متن معرفی (قبل از Start) و منوی دستورات را در تلگرام تنظیم می‌کند."""
+    try:
+        await app.bot.set_my_description(BOT_DESCRIPTION)
+        await app.bot.set_my_short_description(BOT_SHORT_DESCRIPTION)
+        await app.bot.set_my_commands(BOT_COMMANDS)
+    except Exception as e:  # نبود این‌ها نباید جلوی اجرای ربات را بگیرد
+        log.warning("set description failed: %s", e)
+
+
 def main() -> None:
     token = os.environ.get("BOT_TOKEN") or load_env_token()
     if not token:
         raise SystemExit("BOT_TOKEN را تنظیم کنید (توکن از @BotFather).")
-    app = Application.builder().token(token).build()
+    app = Application.builder().token(token).post_init(post_init).build()
     private = filters.ChatType.PRIVATE  # ربات در گروه به هیچ دستوری جواب نمی‌دهد
     app.add_handler(CommandHandler("start", start, filters=private))
     app.add_handler(CommandHandler("newgame", newgame, filters=private))

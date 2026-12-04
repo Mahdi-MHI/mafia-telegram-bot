@@ -115,7 +115,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await join(update, context, arg[2:])
         return
     await update.message.reply_text(
-        "سلام! 👋 من نقش‌های بازی مافیا (سناریوی پدرخوانده) را پخش می‌کنم.\n\n"
+        "🎭 <b>MafiaDelft</b>\n\nسلام! 👋 من نقش‌های بازی مافیا (سناریوی پدرخوانده) را پخش می‌کنم.\n\n"
         "🎩 <b>گرداننده:</b> /newgame بزنید، لینک ورود را در گروه بفرستید و بعد «پخش نقش‌ها» را بزنید.\n"
         "🙋 <b>بازیکن:</b> روی لینکی که گرداننده فرستاده بزنید؛ نقشتان همین‌جا می‌آید.\n\n"
         "لیست نقش‌ها و کارت‌ها: /roles", parse_mode=HTML)

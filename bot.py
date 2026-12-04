@@ -256,18 +256,24 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """بازی آزمایشی برای تست تنهایی: خود گرداننده + ۹ بازیکن ساختگی."""
-    user = update.effective_user
+    """بازی آزمایشی برای تست تنهایی: اول سناریو را می‌پرسد."""
+    rows = [[Btn(f"🧪 {sc['name']}", callback_data=f"test:{key}")] for key, sc in R.SCENARIOS.items()]
+    await update.message.reply_text("🧪 بازی آزمایشی با کدام سناریو؟", reply_markup=Kb(rows))
+
+
+async def start_test_game(context: ContextTypes.DEFAULT_TYPE, user, key: str) -> None:
+    """بازی آزمایشی: خود گرداننده + بازیکنان ساختگی، با چیدمان استاندارد سناریو."""
     old = mod_game(user.id)
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
-    size = R.SCENARIOS[R.DEFAULT_SCENARIO]["standard"]
-    g.update(scenario=R.DEFAULT_SCENARIO, size=size, stage=LOBBY, published=True, test=True,
-             lineup=R.standard_lineup(R.DEFAULT_SCENARIO),
+    size = R.SCENARIOS[key]["standard"]
+    g.update(scenario=key, size=size, stage=LOBBY, published=True, test=True,
+             lineup=R.standard_lineup(key),
              players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, size)}})
-    await update.message.reply_text(
-        f"🧪 بازی آزمایشی ساخته شد: شما + {fa(size - 1)} بازیکن ساختگی.\n"
+    await context.bot.send_message(
+        user.id,
+        f"🧪 بازی آزمایشی {R.SCENARIOS[key]['name']} ساخته شد: شما + {fa(size - 1)} بازیکن ساختگی.\n"
         "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.\n"
         "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.")
     await show(context, g, fresh=True)
@@ -321,6 +327,14 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 [[Btn("↩️ سناریوهای دیگر", callback_data="info:menu")]]))
         else:
             await q.edit_message_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
+        return
+
+    if data.startswith("test:"):
+        key = data[5:]
+        await q.answer()
+        if key in R.SCENARIOS:
+            await q.edit_message_reply_markup(None)
+            await start_test_game(context, user, key)
         return
 
     if data.startswith("leave:"):

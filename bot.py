@@ -30,6 +30,8 @@ log = logging.getLogger("mafia")
 GAMES: dict[str, dict] = {}       # کد بازی -> بازی
 MOD_GAME: dict[int, str] = {}     # گرداننده -> کد بازی
 PLAYER_GAME: dict[int, str] = {}  # بازیکن -> کد بازی
+# هر بار پخش نقش -> متن «نقش‌های این بازی» (برای دکمه‌ی زیر پیام نقش بازیکنان؛ بعد از پایان بازی هم می‌ماند)
+DEAL_INFO: dict[str, str] = {}
 HTML = ParseMode.HTML
 DEFAULT_SIZE = 10
 TEAM_ICON = {R.MAFIA: "🔴", R.CITIZEN: "🔵", R.INDEPENDENT: "⚪"}
@@ -284,6 +286,22 @@ async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await show(context, g, fresh=True)
 
 
+def game_roles_text(g: dict, role_list: list[str]) -> str:
+    """نقش‌های همین دست بازی با تعداد هر تیم و توضیح هر نقش (بدون اینکه بگوید نقش دست کیست)."""
+    lineup = {r: role_list.count(r) for r in R.full_bank(g["scenario"]) if r in role_list}
+    lines = [f"📖 <b>نقش‌های این بازی — {esc(scenario_title(g))}</b>",
+             f"{fa(len(role_list))} بازیکن | {teams_text(lineup)}"]
+    for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
+        team_roles = [r for r in lineup if R.team_of(r) == team]
+        if team_roles:
+            lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team} ({fa(sum(lineup[r] for r in team_roles))} نفر)</b>")
+            for r in team_roles:
+                desc = R.nostradamus_rule(role_list) if r == "نوستراداموس" else R.describe(r, g["scenario"])
+                count = f" ×{fa(lineup[r])}" if lineup[r] > 1 else ""
+                lines.append(f"• <b>{esc(r)}</b>{count}: {esc(desc)}")
+    return "\n".join(lines)
+
+
 def split_text(text: str, limit: int = 3500) -> list[str]:
     """متن بلند را بین خط‌ها به چند پیام تقسیم می‌کند (سقف پیام تلگرام ۴۰۹۶ کاراکتر است)."""
     parts, cur = [], ""
@@ -352,6 +370,16 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                                                reply_markup=back if i == len(parts) else None)
         else:
             await q.edit_message_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
+        return
+
+    if data.startswith("gi:"):
+        info = DEAL_INFO.get(data[3:])
+        if not info:
+            await q.answer("اطلاعات این بازی دیگر در دسترس نیست.", show_alert=True)
+            return
+        await q.answer()
+        for part in split_text(info):
+            await context.bot.send_message(user.id, part, parse_mode=HTML)
         return
 
     if data.startswith("leave:"):
@@ -510,6 +538,9 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     await q.answer("در حال پخش نقش‌ها...")
     assignment = R.assign(list(players), g["lineup"])
     role_list = list(assignment.values())
+    info_id = secrets.token_urlsafe(6)
+    DEAL_INFO[info_id] = game_roles_text(g, role_list)
+    info_kb = Kb([[Btn("📖 نقش‌های این بازی", callback_data=f"gi:{info_id}")]])
     failed = []
     for uid, role in assignment.items():
         if uid < 0:  # بازیکن ساختگی بازی آزمایشی
@@ -520,7 +551,7 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
         if any(ch in desc for ch in "۰۱۲۳۴۵۶۷۸۹"):  # فقط نقش‌هایی که در توضیحشان عدد آمده
             text += "\n\nℹ️ <i>عددها برای بازی استاندارد است؛ اگر گرداننده عدد دیگری اعلام کند، حرف گرداننده ملاک است.</i>"
         try:
-            await context.bot.send_message(uid, text, parse_mode=HTML)
+            await context.bot.send_message(uid, text, parse_mode=HTML, reply_markup=info_kb)
         except (Forbidden, BadRequest):
             failed.append(players[uid])
 

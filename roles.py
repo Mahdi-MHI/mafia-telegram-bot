@@ -49,7 +49,8 @@ ROLES = {
     "روانشناس": (CITIZEN,
         "دو بار در بازی، شب یک نفر را انتخاب می‌کنید که روز بعد حق صحبت ندارد."),
     "تفنگدار": (CITIZEN,
-        "شب‌ها به بازیکنان تفنگ می‌دهید: در کل بازی ۲ تفنگ مشقی و ۱ تفنگ جنگی دارید. صاحب تفنگ می‌تواند روز بعد به یک نفر شلیک کند؛ تفنگ جنگی هدف را از بازی خارج می‌کند و مشقی اثری ندارد."),
+        "شب‌ها به بازیکنان تفنگ می‌دهید: جنگی یا مشقی. صاحب تفنگ می‌تواند روز بعد به یک نفر شلیک کند؛ "
+        "تفنگ جنگی هدف را از بازی خارج می‌کند و مشقی اثری ندارد."),
     "فدایی": (CITIZEN,
         "یک‌بار در بازی، در طول روز و قبل از رأی‌گیری می‌توانید دست یک نفر را بگیرید؛ "
         "شما و او هر دو از بازی خارج می‌شوید."),
@@ -99,13 +100,16 @@ def team_of(role: str) -> str:
     return ROLES.get(role, (INDEPENDENT, ""))[0]
 
 
-def describe(role: str) -> str:
+def describe(role: str, scenario: str | None = None) -> str:
+    """توضیح نقش؛ اگر سناریو توضیح مخصوص خودش را داشته باشد، همان را برمی‌گرداند."""
+    if scenario and role in SCENARIOS[scenario].get("descriptions", {}):
+        return SCENARIOS[scenario]["descriptions"][role]
     return ROLES.get(role, (None, "توضیح این نقش را از گرداننده بپرسید."))[1]
 
 
 def godfather_default(n: int) -> list[str]:
-    """چیدمان پیش‌فرض سناریوی پدرخوانده. با ۱۰ نفر دقیقاً چیدمان استاندارد:
-    پدرخوانده، ماتادور، ساول گودمن، نوستراداموس، واتسون، لئون، کین، کنستانتین + ۲ شهروند ساده."""
+    """چیدمان پیش‌فرض سناریوی پدرخوانده. با ۱۱ نفر دقیقاً چیدمان استاندارد:
+    پدرخوانده، ماتادور، ساول گودمن، نوستراداموس، واتسون، لئون، کین، کنستانتین + ۳ شهروند ساده."""
     mafia_count = max(1, n // 3)
     roles = [MAFIA_ORDER[i] if i < len(MAFIA_ORDER) else "مافیای ساده" for i in range(mafia_count)]
     if n >= NOSTRADAMUS_MIN_PLAYERS:
@@ -143,7 +147,7 @@ LAST_MOVE_CARDS = {
 SCENARIOS = {
     "godfather": {
         "name": "پدرخوانده (با نوستراداموس)",
-        "standard": 10,
+        "standard": 11,
         "bank": ["پدرخوانده", "ماتادور", "ساول گودمن", "مافیای ساده",
                  "دکتر واتسون", "لئون حرفه‌ای", "همشهری کین", "کنستانتین", "شهروند ساده",
                  "نوستراداموس"],
@@ -172,6 +176,12 @@ def zodiac_default(n: int) -> list[str]:
 SCENARIOS["zodiac"] = {
     "name": "زودیاک",
     "standard": 12,
+    # توضیح مخصوص همین سناریو (تفنگدار در زودیاک نقش اصلی است و تعداد تیرهایش ثابت است)
+    "descriptions": {
+        "تفنگدار": "شب‌ها به بازیکنان تفنگ می‌دهید: در کل بازی ۲ تفنگ مشقی و ۱ تفنگ جنگی دارید. "
+                   "صاحب تفنگ می‌تواند روز بعد به یک نفر شلیک کند؛ تفنگ جنگی هدف را از بازی خارج می‌کند "
+                   "و مشقی اثری ندارد.",
+    },
     "bank": ["آل کاپون", "شعبده‌باز", "بمب‌گذار", "مافیای ساده",
              "دکتر", "کارآگاه", "حرفه‌ای", "محافظ", "تفنگدار", "اوشن", "شهروند ساده",
              "زودیاک"],
@@ -199,6 +209,15 @@ def default_lineup(scenario: str, n: int) -> dict[str, int]:
 
 def max_count(scenario: str, role: str) -> int:
     return MAX_PLAYERS if role in SCENARIOS[scenario]["repeatable"] else 1
+
+
+def standard_lineup(scenario: str) -> dict[str, int]:
+    return default_lineup(scenario, SCENARIOS[scenario]["standard"])
+
+
+def is_standard(scenario: str, lineup: dict[str, int]) -> bool:
+    """آیا این چیدمان دقیقاً همان بازی استاندارد سناریو است؟"""
+    return {r: c for r, c in lineup.items() if c} == standard_lineup(scenario)
 
 
 def team_counts(lineup: dict[str, int]) -> dict[str, int]:

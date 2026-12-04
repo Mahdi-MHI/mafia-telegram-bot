@@ -84,6 +84,16 @@ def sync_fake_players(g: dict) -> None:
     g["players"] = {**real, **fakes}
 
 
+def scenario_title(g: dict) -> str:
+    """اسم سناریو؛ اگر چیدمان با بازی استاندارد فرق داشته باشد: «بر پایه‌ی ...»."""
+    if not g["scenario"]:
+        return ""
+    name = R.SCENARIOS[g["scenario"]]["name"]
+    if g["stage"] in (SCENARIO, SIZE) or not g["lineup"] or R.is_standard(g["scenario"], g["lineup"]):
+        return name
+    return f"بر پایه‌ی {name}"
+
+
 def lineup_total(g: dict) -> int:
     return sum(g["lineup"].values())
 
@@ -102,7 +112,7 @@ def teams_text(lineup: dict[str, int]) -> str:
 
 def render(g: dict, bot_username: str) -> tuple[str, Kb]:
     st = g["stage"]
-    sc_name = R.SCENARIOS[g["scenario"]]["name"] if g["scenario"] else ""
+    sc_name = scenario_title(g)
 
     if st == SCENARIO:
         rows = [[Btn(f"🎬 {sc['name']}", callback_data=f"sc:{key}")] for key, sc in R.SCENARIOS.items()]
@@ -252,32 +262,48 @@ async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
-    g.update(scenario=R.DEFAULT_SCENARIO, size=DEFAULT_SIZE, stage=LOBBY, published=True, test=True,
-             lineup=R.default_lineup(R.DEFAULT_SCENARIO, DEFAULT_SIZE),
-             players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, DEFAULT_SIZE)}})
+    size = R.SCENARIOS[R.DEFAULT_SCENARIO]["standard"]
+    g.update(scenario=R.DEFAULT_SCENARIO, size=size, stage=LOBBY, published=True, test=True,
+             lineup=R.standard_lineup(R.DEFAULT_SCENARIO),
+             players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, size)}})
     await update.message.reply_text(
-        "🧪 بازی آزمایشی ساخته شد: شما + ۹ بازیکن ساختگی.\n"
+        f"🧪 بازی آزمایشی ساخته شد: شما + {fa(size - 1)} بازیکن ساختگی.\n"
         "«پخش نقش‌ها» را بزنید؛ نقش خودتان مثل یک بازیکن واقعی برایتان می‌آید و لیست کامل هم مثل گرداننده.\n"
         "با «نقش‌ها و تعداد» می‌توانید ویرایش نقش‌ها را هم امتحان کنید.")
     await show(context, g, fresh=True)
 
 
+def scenario_info(key: str) -> str:
+    """توضیح بازی استاندارد یک سناریو + کارت‌ها + بانک نقش اضافه."""
+    sc = R.SCENARIOS[key]
+    std = R.standard_lineup(key)
+    lines = [f"🎬 <b>سناریوی {esc(sc['name'])}</b>",
+             f"بازی استاندارد {fa(sc['standard'])} نفره: {lineup_text(std)}",
+             teams_text(std)]
+    for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
+        team_roles = [r for r in std if R.team_of(r) == team]
+        if team_roles:
+            lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}</b>")
+            lines += [f"• <b>{esc(r)}</b>: {esc(R.describe(r, key))}" for r in team_roles]
+    if sc["cards"]:
+        lines.append("\n<b>🃏 کارت‌های حرکت آخر</b>")
+        lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in sc["cards"].items()]
+    else:
+        lines.append("\n🃏 این سناریو کارت حرکت آخر ندارد.")
+    extras = [r for r in R.full_bank(key) if r not in std]
+    if extras:
+        lines.append("\n<b>➕ بانک نقش اضافه</b>\nبرای بازی با تعداد بیشتر، با نظر جمع از این نقش‌ها اضافه کنید. "
+                     f"با اضافه کردن نقش، بازی دیگر {esc(sc['name'])} استاندارد نیست و «بر پایه‌ی» آن است.")
+        lines += [f"• {TEAM_ICON[R.team_of(r)]} <b>{esc(r)}</b>: {esc(R.describe(r, key))}" for r in extras]
+    return "\n".join(lines)
+
+
+def scenarios_menu_kb() -> Kb:
+    return Kb([[Btn(f"🎬 {sc['name']}", callback_data=f"info:{key}")] for key, sc in R.SCENARIOS.items()])
+
+
 async def roles_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    for sc in R.SCENARIOS.values():
-        lines = [f"🎬 <b>سناریوی {esc(sc['name'])}</b>",
-                 f"چیدمان استاندارد {fa(sc['standard'])} نفره: " + "، ".join(esc(r) for r in sc["default"](sc["standard"]))]
-        for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
-            team_roles = [r for r in sc["bank"] if R.team_of(r) == team]
-            if team_roles:
-                lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}</b>")
-                lines += [f"• <b>{esc(r)}</b>: {esc(R.describe(r))}" for r in team_roles]
-        if sc.get("extras"):
-            lines.append("\n<b>➕ بانک نقش اضافه</b> (با ➕ در ساخت بازی اضافه می‌شوند)")
-            lines += [f"• {TEAM_ICON[R.team_of(r)]} <b>{esc(r)}</b>: {esc(R.describe(r))}" for r in sc["extras"]]
-        if sc["cards"]:
-            lines.append("\n<b>🃏 کارت‌های حرکت آخر</b>")
-            lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in sc["cards"].items()]
-        await update.message.reply_text("\n".join(lines), parse_mode=HTML)
+    await update.message.reply_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
 
 
 # ---------- دکمه‌ها ----------
@@ -286,6 +312,16 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     user = q.from_user
     data = q.data
+
+    if data.startswith("info:"):
+        key = data[5:]
+        await q.answer()
+        if key in R.SCENARIOS:
+            await q.edit_message_text(scenario_info(key), parse_mode=HTML, reply_markup=Kb(
+                [[Btn("↩️ سناریوهای دیگر", callback_data="info:menu")]]))
+        else:
+            await q.edit_message_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
+        return
 
     if data.startswith("leave:"):
         g = GAMES.get(data[6:])
@@ -351,7 +387,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         role = bank[int(arg)]
         c = g["lineup"].get(role, 0)
         if kind == "ri":
-            await q.answer(f"{role} ({R.team_of(role)}): {R.describe(role)}"[:195], show_alert=True)
+            await q.answer(f"{role} ({R.team_of(role)}): {R.describe(role, g['scenario'])}"[:195], show_alert=True)
             return
         if kind == "rp":
             if c >= R.max_count(g["scenario"], role):
@@ -445,7 +481,7 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     for uid, role in assignment.items():
         if uid < 0:  # بازیکن ساختگی بازی آزمایشی
             continue
-        desc = R.nostradamus_rule(role_list) if role == "نوستراداموس" else R.describe(role)
+        desc = R.nostradamus_rule(role_list) if role == "نوستراداموس" else R.describe(role, g["scenario"])
         text = (f"🎭 نقش شما: <b>{esc(role)}</b>\nتیم: {TEAM_ICON[R.team_of(role)]} {R.team_of(role)}\n\n"
                 f"{esc(desc)}")
         try:
@@ -458,7 +494,7 @@ async def deal(q, context: ContextTypes.DEFAULT_TYPE, g: dict) -> None:
     random.SystemRandom().shuffle(g["cards"])
 
     order = {r: i for i, r in enumerate(R.full_bank(g["scenario"]))}
-    lines = [f"📋 <b>لیست نقش‌ها — {esc(R.SCENARIOS[g['scenario']]['name'])}</b> (فقط برای شما)"]
+    lines = [f"📋 <b>لیست نقش‌ها — {esc(scenario_title(g))}</b> (فقط برای شما)"]
     for team in (R.MAFIA, R.CITIZEN, R.INDEPENDENT):
         rows = sorted(((u, r) for u, r in assignment.items() if R.team_of(r) == team),
                       key=lambda x: order.get(x[1], len(order)))

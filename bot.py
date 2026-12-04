@@ -55,7 +55,7 @@ def new_game(mod_id: int, mod_name: str) -> dict:
     code = secrets.token_urlsafe(6)
     g = {"code": code, "mod": mod_id, "mod_name": mod_name, "stage": SCENARIO,
          "scenario": None, "size": DEFAULT_SIZE, "lineup": {}, "published": False,
-         "players": {}, "msg": None, "assignment": {}, "cards": []}
+         "players": {}, "msg": None, "assignment": {}, "cards": [], "test": False}
     GAMES[code] = g
     MOD_GAME[mod_id] = code
     return g
@@ -73,6 +73,15 @@ def end_game(g: dict) -> None:
 def mod_game(uid: int) -> dict | None:
     code = MOD_GAME.get(uid)
     return GAMES.get(code) if code else None
+
+
+def sync_fake_players(g: dict) -> None:
+    """در بازی آزمایشی، تعداد بازیکنان ساختگی را با ظرفیت بازی یکی می‌کند."""
+    if not g["test"]:
+        return
+    real = {u: n for u, n in g["players"].items() if u > 0}
+    fakes = {-i: f"بازیکن آزمایشی {i}" for i in range(1, max(0, g["size"] - len(real)) + 1)}
+    g["players"] = {**real, **fakes}
 
 
 def lineup_total(g: dict) -> int:
@@ -243,7 +252,7 @@ async def testgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if old:
         end_game(old)
     g = new_game(user.id, user.full_name)
-    g.update(scenario=R.DEFAULT_SCENARIO, size=DEFAULT_SIZE, stage=LOBBY, published=True,
+    g.update(scenario=R.DEFAULT_SCENARIO, size=DEFAULT_SIZE, stage=LOBBY, published=True, test=True,
              lineup=R.default_lineup(R.DEFAULT_SCENARIO, DEFAULT_SIZE),
              players={user.id: user.full_name, **{-i: f"بازیکن آزمایشی {i}" for i in range(1, DEFAULT_SIZE)}})
     await update.message.reply_text(
@@ -321,6 +330,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             g["size"] = new
             await q.answer()
         elif arg == "ok":
+            sync_fake_players(g)
             if len(g["players"]) > g["size"]:
                 await q.answer(f"{fa(len(g['players']))} نفر وارد شده‌اند؛ تعداد نمی‌تواند کمتر باشد. "
                                "اول با «حذف بازیکن» کسی را بیرون کنید.", show_alert=True)

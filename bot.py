@@ -279,6 +279,19 @@ async def start_test_game(context: ContextTypes.DEFAULT_TYPE, user, key: str) ->
     await show(context, g, fresh=True)
 
 
+def split_text(text: str, limit: int = 3500) -> list[str]:
+    """متن بلند را بین خط‌ها به چند پیام تقسیم می‌کند (سقف پیام تلگرام ۴۰۹۶ کاراکتر است)."""
+    parts, cur = [], ""
+    for line in text.split("\n"):
+        if cur and len(cur) + len(line) + 1 > limit:
+            parts.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    parts.append(cur)
+    return parts
+
+
 def scenario_info(key: str) -> str:
     """توضیح بازی استاندارد یک سناریو + کارت‌ها + بانک نقش اضافه."""
     sc = R.SCENARIOS[key]
@@ -291,6 +304,9 @@ def scenario_info(key: str) -> str:
         if team_roles:
             lines.append(f"\n<b>{TEAM_ICON[team]} تیم {team}</b>")
             lines += [f"• <b>{esc(r)}</b>: {esc(R.describe(r, key))}" for r in team_roles]
+    if sc.get("notes"):
+        lines.append("\n<b>📜 قوانین این سناریو</b>")
+        lines += [f"• {n}" for n in sc["notes"]]  # متن ثابت خود ما، HTML مجاز
     if sc["cards"]:
         lines.append("\n<b>🃏 کارت‌های حرکت آخر</b>")
         lines += [f"• <b>{esc(c)}</b>: {esc(d)}" for c, d in sc["cards"].items()]
@@ -323,8 +339,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         key = data[5:]
         await q.answer()
         if key in R.SCENARIOS:
-            await q.edit_message_text(scenario_info(key), parse_mode=HTML, reply_markup=Kb(
-                [[Btn("↩️ سناریوهای دیگر", callback_data="info:menu")]]))
+            parts = split_text(scenario_info(key))
+            back = Kb([[Btn("↩️ سناریوهای دیگر", callback_data="info:menu")]])
+            await q.edit_message_text(parts[0], parse_mode=HTML, reply_markup=back if len(parts) == 1 else None)
+            for i, part in enumerate(parts[1:], 2):
+                await context.bot.send_message(q.from_user.id, part, parse_mode=HTML,
+                                               reply_markup=back if i == len(parts) else None)
         else:
             await q.edit_message_text("📖 توضیح نقش‌های کدام سناریو را می‌خواهید؟", reply_markup=scenarios_menu_kb())
         return
